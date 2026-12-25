@@ -1,4 +1,3 @@
-import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
@@ -13,5 +12,8 @@ export function draftSendGroup(
   environmentId: EnvironmentId,
 ): ThreadGroup | undefined {
   if (!group || !readEnvironmentThreadGroupsEnabled(environmentId)) return undefined;
-  return currentThreadGroup(group, readThreadShells());
+  const copies = readThreadShells().flatMap((thread) =>
+    thread.group?.id === group.id ? [thread.group] : [],
+  );
+  return copies.find((copy) => copy.icon) ?? copies[0] ?? group;
 }

@@ -271,25 +271,18 @@ export const replayServer = (
       version: transcript.version,
       external: options?.external ?? false,
       environment: {},
-    };
-    const lend = () => {
-      const exits = controller.exits;
-      const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
-      return {
-        ...connection,
-        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
-      };
+      ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
     };
     const borrowers = options?.borrowers;
     return OpenCode2Server.OpenCode2Server.of({
       withConnection: (use) =>
         borrowers === undefined
-          ? Effect.suspend(() => use(lend()))
+          ? use(connection)
           : Effect.acquireUseRelease(
               Effect.sync(() => {
                 borrowers.current += 1;
               }),
-              () => use(lend()),
+              () => use(connection),
               () =>
                 Effect.sync(() => {
                   borrowers.current -= 1;

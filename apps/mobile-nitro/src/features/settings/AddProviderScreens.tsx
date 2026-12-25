@@ -462,7 +462,7 @@ function ProviderDetails(
           <GroupedSection
             key="id"
             problem={problems.has("id") ? (view.idProblem ?? undefined) : undefined}
-            footer={m(msg("How settings files refer to this provider. It can't be changed later."))}
+            footer={m(msg("Letters, digits, '-', or '_'."))}
           >
             <FieldRow
               key={`id:${followed}:${fixed}`}
@@ -505,6 +505,9 @@ function ProviderDetails(
               separated
               title={m(msg("Environment variables"))}
               problem={form.attempted ? [...view.variableProblems.values()][0] : undefined}
+              footer={m(
+                msg("Sensitive values are stored separately and never returned to the app."),
+              )}
             >
               {view.listedVariables.map(({ id: variableId, form: typed }) => (
                 <GroupedRow
@@ -707,7 +710,6 @@ export function AddProviderSignInScreen() {
                 environmentId={environmentId}
                 environmentLabel={label}
                 {...(status === null ? title : {})}
-                always
                 provider={account}
               />
             ),

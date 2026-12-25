@@ -1,17 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  hasSignedInAccount,
-  MULTIPLE_ACCOUNTS_FAQ_URL,
-} from "@t3tools/client-runtime/new-provider";
+import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T, Var } from "gt-react";
-import { ExternalLinkIcon, InfoIcon } from "lucide-react";
+import { InfoIcon } from "lucide-react";
 
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { Alert, AlertDescription } from "../ui/alert";
-import { InlineButton } from "../ui/button";
-import { providerClients } from "./providerDriverMeta";
+
+const PROVIDER_NAMES = new Map<string, string>([
+  ["codex", "Codex"],
+  ["claudeAgent", "Claude"],
+]);
 
 /** Shown while adding a Claude or Codex account when the environment already has one signed in. */
 export function MultipleAccountsNote({
@@ -21,24 +21,31 @@ export function MultipleAccountsNote({
   readonly environmentId: EnvironmentId;
   readonly driver: ProviderDriverKind;
 }) {
-  const show = useAtomValue(providersIgnoringCheckedAtAtom(environmentId), (providers) =>
-    hasSignedInAccount([{ providers }], driver),
+  const providerName = PROVIDER_NAMES.get(driver);
+  const hasSignedInAccount = useAtomValue(
+    providersIgnoringCheckedAtAtom(environmentId),
+    (providers) =>
+      providerName !== undefined &&
+      providers.some(
+        (provider) => provider.driver === driver && provider.auth.status === "authenticated",
+      ),
   );
-  if (!show) return null;
+  if (!hasSignedInAccount) return null;
   return (
     <Alert variant="info" role="note">
       <InfoIcon aria-hidden />
       <AlertDescription>
         <p>
           <T>
-            We do not recommend managing multiple{" "}
-            <Var>{providerClients.get(driver)?.label ?? driver}</Var> accounts in T3 Code.{" "}
-            <InlineButton
-              render={<a href={MULTIPLE_ACCOUNTS_FAQ_URL} target="_blank" rel="noreferrer" />}
+            We do not recommend managing multiple <Var>{providerName}</Var> accounts in T3 Code.{" "}
+            <a
+              href={MULTIPLE_ACCOUNTS_FAQ_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-2 hover:text-foreground"
             >
               More info
-              <ExternalLinkIcon aria-hidden className="size-3" />
-            </InlineButton>
+            </a>
           </T>
         </p>
       </AlertDescription>

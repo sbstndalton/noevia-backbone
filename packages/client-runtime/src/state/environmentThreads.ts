@@ -58,7 +58,6 @@ import {
   subscribeDynamicWithInput,
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -647,17 +646,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           : options?.resetHistory === true
             ? EMPTY_THREAD_HISTORY_META
             : previous.history;
-      // An error from before the first load is over once the thread loads.
-      const error = Option.isNone(previous.data) ? Option.none<ThreadSyncError>() : previous.error;
       return {
         ...previous,
         data: Option.some(thread),
-        status: Option.isSome(error)
+        status: Option.isSome(previous.error)
           ? ("cached" as const)
           : waiting
             ? ("synchronizing" as const)
             : ("live" as const),
-        error,
+        error: previous.error,
         history,
         sequence,
       };
@@ -1756,22 +1753,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
-  // Retries run several times a second, so a thread that never loaded keeps its error through
-  // them instead of flickering back to loading. A new connection starts over.
-  let attemptedSession: RpcSession | undefined;
-  const markSynchronizing = Effect.fnUntraced(function* (session?: RpcSession) {
-    const retrying = session !== undefined && session === attemptedSession;
-    attemptedSession = session;
+  const markSynchronizing = Effect.gen(function* () {
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
-      current.status === "deleted" ||
-      (retrying && Option.isNone(current.data) && Option.isSome(current.error))
+      current.status === "deleted"
         ? current
         : { ...current, status: "synchronizing" as const, error: Option.none() },
     );
   });
 
-  yield* markSynchronizing();
+  yield* markSynchronizing;
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
@@ -1799,7 +1790,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
-        yield* markSynchronizing(session);
+        yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the

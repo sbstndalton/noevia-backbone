@@ -3,8 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
 import {
   environmentWriteFailure,
-  followMatrixRow,
-  matrixPage,
   matrixState,
   matrixStateLabel,
   sortMatrixEnvironments,
@@ -12,20 +10,16 @@ import {
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  addUsageSourceTo,
   buildUsageSourceRows,
   hasUsageSourceInput,
   removeUsageSource,
   sameSentUsageSource,
-  saveUsageSource,
-  setUsageSourceEnabled,
   toggleUsageSourceEnvironment,
-  usageSourceError,
   type UsageSourceForm,
   usageSourceForm,
   usageSourceKindLabel,
   usageSourceLock,
-  usageSourceRowNote,
-  usageSourceSwitchTargets,
   usageSourceView,
 } from "@t3tools/client-runtime/usage-sources";
 import { msg } from "gt-i18n";
@@ -48,14 +42,13 @@ import { FormEnvironments } from "./FormEnvironments.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useProviderAccounts } from "./providers.ts";
-import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { sheetForm, useCloseWithForm } from "./sheetForm.ts";
 
 const useSettingsNavigation = () => useNavigation<StackNavigationProp<SettingsRoutes>>();
 
-const sourceForm = sheetForm<UsageSourceForm>("nitro:usage-source-form");
+const newSource = sheetForm<UsageSourceForm>("nitro:usage-source-form");
 
-const updateUsageSources: Parameters<typeof saveUsageSource>[4] = (environmentId, patch) =>
+const updateUsageSources: Parameters<typeof addUsageSourceTo>[3] = (environmentId, patch) =>
   runAtomCommand(
     appAtomRegistry,
     serverEnvironment.updateSettings,
@@ -76,11 +69,11 @@ export function UsageSourcesSection(props: {
   const rows = buildUsageSourceRows(environments);
   return (
     <EnvironmentMatrix
-      title={m(msg("Usage sources"))}
+      title={m(msg("Usage providers"))}
       rows={rows}
       environments={online}
       renderIcon={() => <Icon name="chart.bar.xaxis" size={22} color={theme.muted} />}
-      note={(row) => usageSourceRowNote(row, m)}
+      note={({ kind }) => ({ tone: "muted", text: usageSourceKindLabel(kind, m) })}
       onOpen={({ key }) => navigation.push("UsageSource", { sourceKey: key })}
     >
       {rows.length > 0 ? null : (
@@ -90,7 +83,7 @@ export function UsageSourcesSection(props: {
           title={
             online.some(({ config }) => config === null)
               ? m(msg("Loading…"))
-              : m(msg("No usage sources yet"))
+              : m(msg("No usage sources configured."))
           }
         />
       )}
@@ -100,8 +93,8 @@ export function UsageSourcesSection(props: {
           icon="plus"
           title={m(msg("Add usage source"))}
           onPress={() => {
-            sourceForm.start(usageSourceForm(environments, null));
-            navigation.navigate("UsageSourceForm");
+            newSource.start(usageSourceForm(environments));
+            navigation.navigate("AddUsageSource");
           }}
         />
       ) : null}
@@ -109,9 +102,9 @@ export function UsageSourcesSection(props: {
   );
 }
 
-/** Adds a hub or an HTTP endpoint to one or several environments, or edits it wherever it is. */
-export function UsageSourceFormScreen() {
-  const current = useAtomValue(sourceForm.atom);
+/** Adds a hub or an HTTP endpoint to one or several environments. */
+export function AddUsageSourceScreen() {
+  const current = useAtomValue(newSource.atom);
   useCloseWithForm(current !== null);
   return current === null ? (
     <SettingsPage>{null}</SettingsPage>
@@ -124,26 +117,21 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
   const m = useMessages();
   const navigation = useSettingsNavigation();
   const { environments } = useProviderAccounts();
-  const { targets, secretSources, problems, storedKey, keyNote, source } = usageSourceView(
-    form,
-    environments,
-    m,
-  );
-  const { editing } = form;
+  const { targets, secretSources, problems, source } = usageSourceView(form, environments, m);
   const { fixed } = targets;
   const saving = form.choice.saving.size > 0;
   const [scrollTo, setScrollTo] = useState<{ readonly key: string } | null>(null);
   const change = (patch: Partial<UsageSourceForm>) =>
-    sourceForm.update(id, (latest) => ({ ...latest, ...patch }));
+    newSource.update(id, (latest) => ({ ...latest, ...patch }));
   const leave = useEffectEvent(
     () =>
-      void sourceForm.leave(id, hasUsageSourceInput(form) && !targets.complete, () =>
-        navigation.navigate("UsageSourceForm"),
+      void newSource.leave(id, hasUsageSourceInput(form) && !targets.complete, () =>
+        navigation.navigate("AddUsageSource"),
       ),
   );
   useEffect(() => navigation.addListener("beforeRemove", () => leave()), [navigation]);
   // The sheet closes once its form is gone, also one that Keep editing opened again.
-  const finish = () => sourceForm.drop(id);
+  const finish = () => newSource.drop(id);
   const finishLanded = useEffectEvent(finish);
   const landed = targets.complete && targets.landed;
   // A save whose reply was lost completes when its environment reconnects and reports the source.
@@ -156,9 +144,7 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
     targets.failure !== null ||
     targets.listed.some(({ blocked }) => blocked !== null)
       ? "environments"
-      : editing === null
-        ? "type"
-        : "address";
+      : "type";
   const save = async () => {
     dismissKeyboard();
     if (saving) return;
@@ -173,26 +159,26 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
       });
       return;
     }
-    sourceForm.update(id, (latest) => ({
+    newSource.update(id, (latest) => ({
       ...latest,
       attempted: true,
       choice: startFormSave(latest.choice, targets.chosen),
     }));
-    const { sent, outcome } = await saveUsageSource(
+    const { sent, outcome } = await addUsageSourceTo(
       targets.chosen,
-      form,
       source,
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
       updateUsageSources,
+      form.choice.attempt?.draft,
     );
-    if (sourceForm.read(id) === null) {
+    if (newSource.read(id) === null) {
       // The sheet that would say so was closed meanwhile.
       const failure = environmentWriteFailure(outcome, m);
       if (failure !== null) void showAlert(failure.title, failure.message);
       return;
     }
-    sourceForm.update(id, (latest) => ({
+    newSource.update(id, (latest) => ({
       ...latest,
       choice: settleFormSave(latest.choice, sent, targets.reached, outcome, sameSentUsageSource),
     }));
@@ -203,11 +189,9 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        title={{
-          text: editing === null ? m(msg("Add usage source")) : m(msg("Edit usage source")),
-        }}
+        title={{ text: m(msg("Add usage source")) }}
         confirm={{
-          label: editing === null ? m(msg("Add")) : m(msg("Save")),
+          label: m(msg("Add")),
           disabled: targets.chosen.length === 0 && targets.waiting.length > 0,
           busyLabel: saving ? m(msg("Saving…")) : undefined,
           onPress: () => void save(),
@@ -222,32 +206,33 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
             saving={saving}
             note={({ blocked }) => blocked}
             onToggle={(environmentId) =>
-              sourceForm.update(id, (latest) => toggleUsageSourceEnvironment(latest, environmentId))
+              newSource.update(id, (latest) => toggleUsageSourceEnvironment(latest, environmentId))
             }
           />
         ) : null}
-        {editing === null ? (
-          <GroupedSection
-            key="type"
-            title={m(msg("Type"))}
-            separated
-            footer={
-              http
-                ? m(msg("Reads an endpoint the environment can reach."))
-                : m(msg("Shows every account the hub pools."))
-            }
-          >
-            {(["cliproxy", "http"] as const).map((kind) => (
-              <ChoiceRow
-                key={kind}
-                title={usageSourceKindLabel(kind, m)}
-                selected={form.kind === kind}
-                disabled={fixed}
-                onPress={() => change({ kind })}
-              />
-            ))}
-          </GroupedSection>
-        ) : null}
+        <GroupedSection
+          key="type"
+          title={m(msg("Type"))}
+          separated
+          footer={
+            http
+              ? m(msg("Reads an endpoint the environment can reach."))
+              : m(msg("Shows every account the hub pools."))
+          }
+        >
+          <ChoiceRow
+            title={m(msg("CLIProxyAPI hub"))}
+            selected={!http}
+            disabled={fixed}
+            onPress={() => change({ kind: "cliproxy" })}
+          />
+          <ChoiceRow
+            title={m(msg("HTTP quota source"))}
+            selected={http}
+            disabled={fixed}
+            onPress={() => change({ kind: "http" })}
+          />
+        </GroupedSection>
         <GroupedSection
           key="address"
           separated
@@ -262,7 +247,7 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
             onChange={(url) => change({ url })}
           />
           <FieldRow
-            label={m(msg("Name"))}
+            label={m(msg("Label"))}
             placeholder={m(msg({ context: "a field that can be left empty" })`Optional`)}
             defaultValue={form.label}
             disabled={fixed}
@@ -273,11 +258,10 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
           title: http ? m(msg("Bearer token (optional)")) : m(msg("Management key")),
           setting: {
             label: http ? m(msg("Bearer token (optional)")) : m(msg("Management key")),
-            description:
-              keyNote ?? m(msg("Stored on the environment and never returned to the app.")),
+            description: m(msg("Stored on the environment and never returned to the app.")),
             placeholder: undefined,
             secret: true,
-            stored: storedKey,
+            stored: false,
           },
           draft: form.key,
           sources: secretSources,
@@ -290,35 +274,38 @@ function SourceForm({ id, form }: { readonly id: number; readonly form: UsageSou
   );
 }
 
-/** One usage source: its settings, where it is read, and removing it there. */
+/** One usage source: what it is, where it is read, and removing it there. */
 export function UsageSourceScreen() {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useSettingsNavigation();
   const { sourceKey } = useRoute().params as SettingsRoutes["UsageSource"];
   const { environments, online } = useProviderAccounts();
-  const [page, setPage] = useState(() => matrixPage(sourceKey));
-  const { row, page: shown } = followMatrixRow(buildUsageSourceRows(environments), page);
-  if (shown !== page) setPage(shown);
+  const row = buildUsageSourceRows(environments).find(({ key }) => key === sourceKey);
+  // Keeps the title while the page slides away after Remove.
+  const [name, setName] = useState(row?.name);
+  if (row !== undefined && row.name !== name) setName(row.name);
   const [removing, setRemoving] = useState(false);
-  const cellOn = (environment: ProvidersEnvironment) =>
-    row?.cells.find((entry) => entry.environment === environment);
-  const editable = (row?.cells ?? []).filter(
+  const lockOf = (environment: ProvidersEnvironment) => {
+    const cell = row?.cells.find((entry) => entry.environment === environment);
+    return cell === undefined ? null : usageSourceLock(environment, cell.id);
+  };
+  const removable = (row?.cells ?? []).filter(
     ({ environment, id }) => usageSourceLock(environment, id) === null,
   );
   const remove = async () => {
-    const last = editable.length === row?.cells.length;
+    const last = removable.length === row?.cells.length;
     const confirmed = await confirm({
-      title: m(msg`Remove ${{ label: page.name }}?`),
+      title: m(msg`Remove ${{ label: name ?? "" }}?`),
       message: m(
-        msg`The saved connection and its credentials are removed from ${{ environments: editable.map(({ environment }) => environment.label).join(", ") }}.`,
+        msg`The saved connection and its credentials are removed from ${{ environments: removable.map(({ environment }) => environment.label).join(", ") }}.`,
       ),
       confirmText: m(msg("Remove")),
       destructive: true,
     });
     if (!confirmed) return;
     setRemoving(true);
-    const outcome = await removeUsageSource(editable, updateUsageSources);
+    const outcome = await removeUsageSource(removable, updateUsageSources);
     setRemoving(false);
     const failure = environmentWriteFailure(outcome, m);
     if (failure !== null) void showAlert(failure.title, failure.message);
@@ -326,7 +313,7 @@ export function UsageSourceScreen() {
   };
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar itemStyle="standard" title={{ text: page.name || m(msg("Usage source")) }} />
+      <NavigationBar itemStyle="standard" title={{ text: name ?? m(msg("Usage source")) }} />
       <SettingsPage lazy>
         {row === undefined ? (
           <Note key="none">
@@ -336,32 +323,16 @@ export function UsageSourceScreen() {
           </Note>
         ) : (
           [
-            <GroupedSection key="source" separated>
-              <ScopedSettingSwitch
-                title={m(msg("Enabled"))}
-                targets={usageSourceSwitchTargets(row)}
-                write={(environment, on) =>
-                  setUsageSourceEnabled(row, environment, on, updateUsageSources)
-                }
-              />
+            <GroupedSection key="source">
               <StatusRow
                 title={usageSourceKindLabel(row.kind, m)}
                 line={row.url}
-                onPress={() => {
-                  if (editable.length === 0) {
-                    void showReason(m(msg("URL")), row.url);
-                    return;
-                  }
-                  sourceForm.start(usageSourceForm(environments, row));
-                  navigation.navigate("UsageSourceForm");
-                }}
+                onPress={() => void showReason(m(msg("URL")), row.url)}
               />
             </GroupedSection>,
             <GroupedSection key="environments" separated title={m(msg("Environments"))}>
               {sortMatrixEnvironments(row, environments).map((environment) => {
-                const cell = cellOn(environment);
-                const lock = cell === undefined ? null : usageSourceLock(environment, cell.id);
-                const error = cell === undefined ? undefined : usageSourceError(cell);
+                const lock = lockOf(environment);
                 return (
                   <MatrixListRow
                     key={environment.environmentId}
@@ -373,30 +344,15 @@ export function UsageSourceScreen() {
                       />
                     }
                     title={environment.label}
-                    note={
-                      error !== undefined
-                        ? { tone: "danger", text: error }
-                        : lock === null
-                          ? null
-                          : { tone: "muted", text: lock }
-                    }
+                    note={lock === null ? null : { tone: "muted", text: lock }}
                     oneLine
-                    value={
-                      error === undefined
-                        ? m(matrixStateLabel(matrixState(row, environment)))
-                        : undefined
-                    }
+                    value={m(matrixStateLabel(matrixState(row, environment)))}
                     dimmed={!environment.online}
-                    onPress={
-                      error === undefined
-                        ? undefined
-                        : () => void showReason(environment.label, error)
-                    }
                   />
                 );
               })}
             </GroupedSection>,
-            editable.length === 0 ? null : (
+            removable.length === 0 ? null : (
               <GroupedSection key="remove">
                 <ActionRow
                   icon="trash"

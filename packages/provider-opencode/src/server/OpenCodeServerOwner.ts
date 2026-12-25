@@ -13,13 +13,6 @@ const OPENCODE_SERVER_IDLE_TTL = "30 seconds";
 interface OpenCodeServerOwnerState {
   server: OpenCodeRuntime.OpenCodeServerProcess | null;
   serverScope: Scope.Closeable | null;
-  /** Never lent again; its last borrower closes it. */
-  retired: OpenCodeRuntime.OpenCodeServerProcess | null;
-  /** Retired servers a new one took over from while they were still borrowed. */
-  readonly replaced: Map<
-    OpenCodeRuntime.OpenCodeServerProcess,
-    { readonly scope: Scope.Closeable; borrowers: number }
-  >;
   borrowers: number;
   idleCloseFiber: Fiber.Fiber<void, never> | null;
   closed: boolean;
@@ -33,9 +26,7 @@ export class OpenCodeServerOwner extends Context.Service<
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
     /** Stops a server no one is borrowing now instead of waiting out its idle TTL. */
     readonly closeIdle: Effect.Effect<void>;
-    /** Lends this server to no one again and closes it on its last release, without the idle TTL. */
-    readonly retire: (server: OpenCodeRuntime.OpenCodeServerProcess) => Effect.Effect<void>;
-    /** Whether a borrow would reuse a server, borrowed or in its idle TTL; never starts one. */
+    /** Whether a server is up, borrowed or in its idle TTL; never starts one. */
     readonly isRunning: Effect.Effect<boolean>;
   }
 >()("@t3tools/provider-opencode/server/OpenCodeServerOwner") {}
@@ -55,8 +46,6 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   const state: OpenCodeServerOwnerState = {
     server: null,
     serverScope: null,
-    retired: null,
-    replaced: new Map(),
     borrowers: 0,
     idleCloseFiber: null,
     closed: false,
@@ -110,22 +99,11 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
       }
       yield* cancelIdleClose();
       if (state.server !== null) {
-        // Read before `retired`, which Force stop can set during this wait.
-        const running = yield* state.server.isRunning;
-        if (running && state.server !== state.retired) {
+        if (yield* state.server.isRunning) {
           state.borrowers += 1;
           return state.server;
         }
-        if (running && state.serverScope !== null && state.borrowers > 0) {
-          state.replaced.set(state.server, {
-            scope: state.serverScope,
-            borrowers: state.borrowers,
-          });
-          state.server = null;
-          state.serverScope = null;
-        } else {
-          yield* closeServer(state.server);
-        }
+        yield* closeServer(state.server);
       }
 
       const environment = Effect.isEffect(input.environment)
@@ -133,8 +111,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
         : input.environment;
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          // A child of the owner's scope, so a replaced server cannot outlive the owner.
-          const serverScope = yield* Scope.fork(ownerScope);
+          const serverScope = yield* Scope.make();
           const started = yield* Effect.exit(
             restore(
               runtime
@@ -169,15 +146,6 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
   const releaseServer = (server: OpenCodeRuntime.OpenCodeServerProcess) =>
     mutex.withPermit(
       Effect.gen(function* () {
-        const replaced = state.replaced.get(server);
-        if (replaced !== undefined) {
-          replaced.borrowers -= 1;
-          if (replaced.borrowers === 0) {
-            state.replaced.delete(server);
-            yield* Scope.close(replaced.scope, Exit.void).pipe(Effect.ignore);
-          }
-          return;
-        }
         if (state.server !== server) {
           return;
         }
@@ -186,9 +154,6 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
           return;
         }
         yield* cancelIdleClose();
-        if (state.retired === server) {
-          return yield* closeServer(server);
-        }
         state.idleCloseFiber = yield* Effect.sleep(OPENCODE_SERVER_IDLE_TTL).pipe(
           Effect.andThen(
             mutex.withPermit(
@@ -229,13 +194,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
 
   return OpenCodeServerOwner.of({
     closeIdle,
-    // Skips the mutex: the next borrow may already hold it, and must not get this server.
-    retire: Effect.fn("OpenCodeServerOwner.retire")((server) =>
-      Effect.sync(() => {
-        if (state.server === server) state.retired = server;
-      }),
-    ),
-    isRunning: Effect.sync(() => state.server !== null && state.server !== state.retired),
+    isRunning: Effect.sync(() => state.server !== null),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
       return Effect.uninterruptibleMask((restore) =>
         restore(acquireServer).pipe(

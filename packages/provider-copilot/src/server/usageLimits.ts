@@ -19,10 +19,7 @@ export function copilotUsageLimits(
 ): ServerProviderUsageLimits | undefined {
   const windows = QUOTAS.flatMap(({ id, label }) => {
     const quota = quotaSnapshots[id];
-    // A plan that includes none of these would show as used up.
-    if (quota === undefined || quota.isUnlimitedEntitlement || quota.entitlementRequests === 0) {
-      return [];
-    }
+    if (quota === undefined || quota.isUnlimitedEntitlement) return [];
     // Older CLIs put the snapshot timestamp in resetDate.
     const reset = [quota.resetDate, accountReset].find(
       (date) => date !== undefined && Date.parse(date) > Date.parse(checkedAt),

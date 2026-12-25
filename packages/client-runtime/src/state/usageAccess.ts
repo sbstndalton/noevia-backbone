@@ -108,28 +108,28 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
     case "opencode":
       return resolve(msg("Usage database and Go key"));
     case "cursor":
-      return resolve(msg("Account usage from Grok Build"));
+      return resolve(msg("Account usage from Cursor"));
     default:
       return resolve(msg("Session history"));
   }
 }
 
-/** What showing an agent in Usage does, for its settings. Null for an agent whose usage it can't read. */
+/** The same in one short sentence, for a phone. Null for an agent whose usage it can't read. */
 export function usageAccessReadsSentence(driver: string, resolve: M = mSource): string | null {
   switch (driver) {
     case "claudeAgent":
     case "grok":
     case "antigravity":
-      return resolve(msg("Counts its session history, and uses its sign-in to check limits."));
+      return resolve(msg("Reads its session history and sign-in."));
     case "opencode":
-      return resolve(msg("Counts its usage history, and uses its Go key to check limits."));
+      return resolve(msg("Reads its usage database and Go key."));
     case "cursor":
-      return resolve(msg("Gets your usage and limits from Grok Build."));
+      return resolve(msg("Reads your account's usage from Cursor."));
     case "codex":
     case "pi":
     case "muse":
     case "githubCopilot":
-      return resolve(msg("Counts its session history on your Usage page."));
+      return resolve(msg("Reads its session history."));
     default:
       return null;
   }

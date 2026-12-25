@@ -451,8 +451,6 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
-    /** Owner of a native thread that was never released; the next start releases it again. */
-    readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
 }
 
@@ -1660,40 +1658,6 @@ export const layer: Layer.Layer<
               sourceOrdinalWithinScope,
             });
       const brokenNativeThread = providerThread.status === "error";
-      const initialNativeThreadId = brokenNativeThread
-        ? undefined
-        : providerThread.nativeThreadRef?.nativeId;
-      const fullTurnRecords = yield* Effect.cached(
-        projection.omittedCompletedRuns
-          ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
-          : Effect.succeed(projection),
-      );
-      const deliveredHere = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) =>
-        turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn);
-      const hasDeliveredTurn = projection.providerTurns.some(deliveredHere);
-      const importedProviderThreadId =
-        initialNativeThreadId == null
-          ? undefined
-          : idAllocator.derive.providerThread({
-              driver: providerThread.driver,
-              providerInstanceId: providerThread.providerInstanceId,
-              nativeThreadId: initialNativeThreadId,
-            });
-      // An imported session whose history was never copied and that ran no turn here: T3 holds
-      // nothing to carry into a fresh session, so a reply there would start an unrelated conversation.
-      const requireExistingSession =
-        importedProviderThreadId !== undefined &&
-        providerThread.forkedFrom === null &&
-        (providerThread.id === importedProviderThreadId ||
-          providerThread.id ===
-            IdAllocator.deriveReimportedProviderThread(
-              importedProviderThreadId,
-              projection.thread.id,
-            )) &&
-        projection.thread.historyOrigin !== "v1_import" &&
-        !hasDeliveredTurn &&
-        // The start window holds only some completed runs, so it can leave out an older delivered turn.
-        !(yield* fullTurnRecords).providerTurns.some(deliveredHere);
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1715,8 +1679,9 @@ export const layer: Layer.Layer<
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
-          ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
-          ...(requireExistingSession ? { requireExistingSession } : {}),
+          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
+            ? {}
+            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
           ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
             ? {}
             : {
@@ -1879,6 +1844,11 @@ export const layer: Layer.Layer<
         yield* baseline;
         return CUT_TURN_SETTLED;
       }
+      const fullTurnRecords = yield* Effect.cached(
+        projection.omittedCompletedRuns
+          ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
+          : Effect.succeed(projection),
+      );
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -2836,7 +2806,9 @@ export const layer: Layer.Layer<
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
-          !hasDeliveredTurn &&
+          !projection.providerTurns.some(
+            (turn) => turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn),
+          ) &&
           !projection.contextHandoffs.some(
             (handoff) =>
               handoff.toProviderThreadId === providerThread.id &&
@@ -2947,13 +2919,11 @@ export const layer: Layer.Layer<
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-        // Another client is still writing to the native thread, the provider may have resumed it
-        // without answering, or it is an import with nothing to carry over. A fresh session would
-        // split the conversation.
+        // Another client is still writing to the native thread, or the provider may have
+        // resumed it without answering. A fresh session would split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
-            requireExistingSession ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3621,7 +3591,6 @@ export const layer: Layer.Layer<
         ) {
           if (
             resumeFellBack ||
-            requireExistingSession ||
             !nativeSessionLoadFailed(error) ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
@@ -3970,7 +3939,7 @@ export const layer: Layer.Layer<
     return ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
+        function* ({ threadId, runId, attemptId, rootNodeId, message }) {
           const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
@@ -3987,13 +3956,6 @@ export const layer: Layer.Layer<
           if (rootNode === undefined || attempt === undefined) {
             return yield* new ProviderTurnStartRunStateMissingError({ runId });
           }
-          const now = yield* DateTime.now;
-          const providerThread =
-            unreleasedProviderThread === undefined
-              ? undefined
-              : projection.providerThreads.find(
-                  (candidate) => candidate.id === unreleasedProviderThread.id,
-                );
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -4001,17 +3963,7 @@ export const layer: Layer.Layer<
             turnItems: projection.turnItems,
             signal: "provider-turn-start-failure",
             status: "failed",
-            now,
-            ...(unreleasedProviderThread === undefined || providerThread === undefined
-              ? {}
-              : {
-                  providerThreadUpdate: {
-                    ...providerThread,
-                    providerInstanceId: unreleasedProviderThread.providerInstanceId,
-                    providerSessionId: unreleasedProviderThread.providerSessionId,
-                    updatedAt: now,
-                  },
-                }),
+            now: yield* DateTime.now,
             providerInstanceId: run.providerInstanceId,
             itemProviderThreadId: run.providerThreadId,
             item: {

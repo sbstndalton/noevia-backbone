@@ -75,7 +75,10 @@ export function SecretSourceSelect(props: {
   const gt = useGT();
   const { value, sources } = props;
   const known = value === null || sources.some((source) => source.id === value);
-  const title = sources.find((source) => source.id === value)?.label ?? value;
+  const title =
+    value === null
+      ? gt({ context: "secret source: a value typed in directly" })`Value`
+      : (sources.find((source) => source.id === value)?.label ?? value);
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -86,26 +89,16 @@ export function SecretSourceSelect(props: {
       }
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
     >
-      <SharedTooltipTrigger
-        render={
-          <SelectTrigger
-            size="sm"
-            className="w-auto min-w-0 shrink-0"
-            aria-label={gt`${{ label: props.label }} source`}
-          >
-            <SelectValue>
-              <SourceIcon
-                icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon}
-              />
-            </SelectValue>
-          </SelectTrigger>
-        }
-        label={
-          value === null
-            ? gt`Typed in here. Click to read it from a secret provider.`
-            : gt`Read from ${{ source: title }}. Click to change.`
-        }
-      />
+      <SelectTrigger
+        size="sm"
+        className="w-auto min-w-0 shrink-0"
+        aria-label={gt`${{ label: props.label }} source`}
+        title={title}
+      >
+        <SelectValue>
+          <SourceIcon icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon} />
+        </SelectValue>
+      </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
           <SourceLabel

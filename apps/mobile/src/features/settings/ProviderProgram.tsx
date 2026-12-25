@@ -168,6 +168,7 @@ export function ProviderProgramSection({
           megabytes,
           m,
         );
+  if (program === null && !children) return null;
   const signingIn =
     auth.data?.phase === "starting" ||
     auth.data?.phase === "waiting" ||
@@ -176,29 +177,21 @@ export function ProviderProgramSection({
   const disabled = pending || signingIn || auth.error !== null || installation.error !== null;
   const operationId = program?.running?.operationId;
   const problem = error ?? installation.error ?? program?.problem ?? null;
-  const confirmRemoval = (name: string) =>
+  const confirmRemoval = () =>
     void Dialog.confirm({
-      title: gt`Remove the downloaded ${{ provider: name }} runtime from ${{ environment: environment.label }}?`,
+      title: gt`Remove the downloaded ${{ provider: program!.name }} runtime from ${{ environment: environment.label }}?`,
       message: gt`Your sign-in and thread history are kept.`,
       confirmText: gt`Remove`,
       destructive: true,
       onConfirm: () => void run(() => remove(target!)),
     });
-  const hasRows =
-    children ||
-    problem !== null ||
-    program?.status ||
-    program?.running ||
-    program?.action ||
-    program?.canRemove;
-  if (!hasRows) return null;
   return (
     <SettingsSection
       title={gt`Runtime`}
       separated
       footer={[...(program?.notes ?? []), footer].filter(Boolean).join("\n") || undefined}
     >
-      {!program?.status ? null : (
+      {program === null ? null : (
         <ListRowLayout key="status" label={program.name} description={program.status} />
       )}
       {problem === null ? null : (
@@ -239,7 +232,7 @@ export function ProviderProgramSection({
           tone="danger"
           label={gt`Remove downloaded runtime`}
           disabled={disabled}
-          onPress={() => confirmRemoval(program.name)}
+          onPress={confirmRemoval}
         />
       ) : null}
       {children}

@@ -302,7 +302,6 @@ export const signRecoveryProof = (input: {
   readonly action: "register" | "recover";
   readonly tunnelId?: string;
   readonly origin: RelayManagedEndpointOrigin;
-  readonly dnsMissing?: boolean;
 }) =>
   input.host.signJwt(
     {
@@ -315,7 +314,6 @@ export const signRecoveryProof = (input: {
       environmentId: input.host.environmentId,
       cloudUserId: input.cloudUserId,
       action: input.action,
-      ...(input.dnsMissing === undefined ? {} : { dnsMissing: input.dnsMissing }),
       ...(input.tunnelId === undefined ? {} : { tunnelId: input.tunnelId }),
       origin: input.origin,
     },

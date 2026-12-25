@@ -384,11 +384,15 @@ export function providerVariableSections(
       key="variable"
       separated
       problem={problem}
-      {...footerOf(
+      footer={
         original?.valueRedacted
-          ? m(msg("To rename a saved secret or make it plain text, enter its value again."))
-          : undefined,
-      )}
+          ? m(
+              msg(
+                "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
+              ),
+            )
+          : m(msg("Sensitive values are stored separately and never returned to the app."))
+      }
     >
       <FieldRow
         key="name"

@@ -73,10 +73,6 @@ export interface CloudManagedEndpointRecoveryRequest {
   readonly config: RelayManagedEndpointRuntimeConfig;
   /** The edge rejected the tunnel itself, so recovery can replace it instead of retrying a local failure. */
   readonly tunnelRejected: boolean;
-  /** Public DNS lost the tunnel's hostname, so the relay must not trust its stored record. */
-  readonly dnsMissing: boolean;
-  /** Nothing else asked, so the connector is up and a failed repair can wait for the next request. */
-  readonly dnsOnly: boolean;
   /** Wakes a long cooldown if the edge rejects the tunnel while this request is waiting. */
   readonly nextRejection: Effect.Effect<void>;
 }
@@ -92,10 +88,7 @@ export class CloudManagedEndpointRuntime extends Context.Service<
     /** Emits when a connector registers a connection or its readiness changes. */
     readonly readinessChanged: Stream.Stream<void>;
     readonly recoveryRequests: Stream.Stream<CloudManagedEndpointRecoveryRequest>;
-    readonly requestRecovery: (
-      config: RelayManagedEndpointRuntimeConfig,
-      reason?: { readonly dnsMissing: boolean },
-    ) => Effect.Effect<void>;
+    readonly requestRecovery: (config: RelayManagedEndpointRuntimeConfig) => Effect.Effect<void>;
     /**
      * Restarts the connector if it still runs as `pid` and `stillDead` holds once it has
      * the lock. Returns whether it sent the restart.
@@ -291,25 +284,19 @@ export const make = Effect.gen(function* () {
   const recoveryRequests = yield* Queue.sliding<CloudManagedEndpointRecoveryRequest>(1);
   let nextRejection = yield* Deferred.make<void>();
   let pending: CloudManagedEndpointRecoveryRequest | undefined;
-  const offerRecovery = (
-    config: RelayManagedEndpointRuntimeConfig,
-    { rejected = false, dnsMissing = false } = {},
-  ) =>
+  const offerRecovery = (config: RelayManagedEndpointRuntimeConfig, rejected = false) =>
     Effect.sync(() => {
       if (rejected) {
         Deferred.doneUnsafe(nextRejection, Effect.void);
         nextRejection = Deferred.makeUnsafe<void>();
       }
-      // An exit or watchdog can replace the queued request before the consumer catches up.
-      const replaced =
-        pending && runtimeConfigKey(pending.config) === runtimeConfigKey(config)
-          ? pending
-          : undefined;
+      // An exit or watchdog can replace the queued rejection before the consumer catches up.
       pending = {
         config,
-        tunnelRejected: rejected || replaced?.tunnelRejected === true,
-        dnsMissing: dnsMissing || replaced?.dnsMissing === true,
-        dnsOnly: dnsMissing && replaced?.dnsOnly !== false,
+        tunnelRejected:
+          rejected ||
+          (pending?.tunnelRejected === true &&
+            runtimeConfigKey(pending.config) === runtimeConfigKey(config)),
         nextRejection: Deferred.await(nextRejection),
       };
       Queue.offerUnsafe(recoveryRequests, pending);
@@ -325,7 +312,7 @@ export const make = Effect.gen(function* () {
   const prunedRef = yield* Ref.make(false);
   const retryLoopRunningRef = yield* Ref.make(false);
   const notReadyChecksBeforeRestartRef = yield* Ref.make(CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART);
-  // Except on Linux, the relay client shares the server's process group, so it exits on these signals before the finalizer runs.
+  // The relay client shares the server's process group, so it exits on these signals before the finalizer runs.
   let shutdownSignalReceived = false;
   const onShutdownSignal = () => {
     shutdownSignalReceived = true;
@@ -1017,7 +1004,7 @@ export const make = Effect.gen(function* () {
                   return;
                 }
                 rejectedRegistrations = 0;
-                yield* offerRecovery(connector.config, { rejected: true });
+                yield* offerRecovery(connector.config, true);
                 yield* Effect.logWarning(
                   "Relay client tunnel was rejected; requesting recovery",
                   attributes,
@@ -1339,11 +1326,9 @@ export const make = Effect.gen(function* () {
         }),
       ),
     ),
-    requestRecovery: Effect.fn("CloudManagedEndpointRuntime.requestRecovery")(
-      function (config, reason) {
-        return offerRecovery(config, reason);
-      },
-    ),
+    requestRecovery: Effect.fn("CloudManagedEndpointRuntime.requestRecovery")(function (config) {
+      return offerRecovery(config);
+    }),
     restartConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),
     tunnelWanted: SubscriptionRef.changes(tunnelWanted),

@@ -41,7 +41,7 @@ describe("getProviderSummary", () => {
         message: "Run codex login.",
       }),
     ).toEqual({
-      headline: "Not signed in",
+      headline: "Not authenticated",
       detail: "Run codex login.",
     });
   });

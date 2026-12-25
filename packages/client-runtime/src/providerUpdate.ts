@@ -15,7 +15,7 @@ const COMPATIBILITY_TITLES = {
 
 export interface ProviderVersionAdvisory {
   readonly title: string;
-  readonly detail: string | null;
+  readonly detail: string;
   /** Updates it by hand, where T3 Code knows the command. */
   readonly updateCommand: string | null;
   readonly emphasis: "normal" | "strong";
@@ -66,11 +66,14 @@ export function getProviderVersionAdvisoryPresentation(
   ) {
     return null;
   }
-  const current = getProviderVersionLabel(advisory.currentVersion);
-  const latest = getProviderVersionLabel(advisory.latestVersion);
+  const versionLabel = getProviderVersionLabel(advisory.latestVersion);
   return {
     title: resolve(msg("Update available")),
-    detail: advisory.message ?? (current && latest ? `${current} → ${latest}` : latest),
+    detail:
+      advisory.message ??
+      (versionLabel
+        ? resolve(msg`Update available: install ${{ version: versionLabel }}.`)
+        : resolve(msg("Update available: install the latest provider version."))),
     updateCommand: advisory.updateCommand,
     emphasis: "normal",
     targetVersion: null,
@@ -134,11 +137,6 @@ export interface ProviderVersionState {
   /** Null when T3 Code can't change this install itself; the command may still be known. */
   readonly run: { readonly label: string; readonly targetVersion?: string } | null;
 }
-
-export const hasProviderCompatibilityWarning = (provider: ServerProvider | undefined): boolean => {
-  const status = provider?.compatibilityAdvisory?.status;
-  return status === "graceful" || status === "unsupported" || status === "broken";
-};
 
 /** What a provider's page says about its version, and what it can do about it. */
 export function providerVersionState(

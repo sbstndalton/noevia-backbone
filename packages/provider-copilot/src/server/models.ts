@@ -1,17 +1,11 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import * as Schema from "effect/Schema";
 import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
-import {
-  needsExperimentalMode,
-  type CopilotAgent,
-  type CopilotAutoTier,
-  type CopilotModel,
-} from "./sdk.ts";
+import type { CopilotAgent, CopilotAutoTier, CopilotModel } from "./sdk.ts";
 
-export const COPILOT_AUTO_MODEL = "auto";
+const COPILOT_AUTO_MODEL = "auto";
 const AGENT_OPTION_ID = "agent";
 const AUTO_TIER_OPTION_ID = "autoTier";
 const DEFAULT_AGENT = "default";
@@ -31,53 +25,15 @@ export const COPILOT_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
 export const copilotModel = (selection: ModelSelection) =>
   selection.model === "default" ? COPILOT_AUTO_MODEL : selection.model;
 
-const contextTier = (selection: ModelSelection, model: CopilotModel | undefined) =>
-  getModelSelectionStringOptionValue(selection, "contextWindow") ??
-  (model !== undefined && promptBudgets(model).longIsFree ? "long_context" : "default");
-
-export function copilotInference(
-  selection: ModelSelection,
-  models: ReadonlyArray<CopilotModel> = [],
-) {
+export function copilotInference(selection: ModelSelection) {
   const reasoningEffort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
-  const model = models.find(({ id }) => id === copilotModel(selection));
+  const contextWindow = getModelSelectionStringOptionValue(selection, "contextWindow");
   return {
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-    // Left out, Copilot picks the larger window even where it is dearer.
+    // Left out, Copilot picks the larger and dearer window.
     contextTier:
-      contextTier(selection, model) === "long_context"
-        ? ("long_context" as const)
-        : ("default" as const),
+      contextWindow === "long_context" ? ("long_context" as const) : ("default" as const),
   };
-}
-
-/** The model options a company sets for its Copilot users, as its managed settings name them. */
-const CompanyModelSettings = Schema.Struct({
-  model: Schema.optional(Schema.String),
-  effortLevel: Schema.optional(Schema.String),
-  contextTier: Schema.optional(Schema.String),
-  autoTier: Schema.optional(Schema.String),
-  fusionTier: Schema.optional(Schema.String),
-});
-export type CompanyModelSettings = typeof CompanyModelSettings.Type;
-export const decodeCompanyModelSettings = Schema.decodeUnknownOption(CompanyModelSettings);
-
-/** Company options stand in for the ones the user did not choose. */
-export function withCompanyOptions(
-  selection: ModelSelection,
-  company: CompanyModelSettings | undefined,
-): ModelSelection {
-  if (company?.model !== copilotModel(selection) || company.model === COPILOT_AUTO_MODEL) {
-    return selection;
-  }
-  const chosen = selection.options ?? [];
-  const defaults = [
-    { id: "reasoningEffort", value: company.effortLevel },
-    { id: "contextWindow", value: company.contextTier },
-  ].flatMap(({ id, value }) =>
-    value === undefined || chosen.some((option) => option.id === id) ? [] : [{ id, value }],
-  );
-  return { ...selection, options: [...chosen, ...defaults] };
 }
 
 /** What Auto favors when it picks a model; other models have no tiers. */
@@ -85,18 +41,6 @@ export const copilotAutoTier = (selection: ModelSelection): string | undefined =
   copilotModel(selection) === COPILOT_AUTO_MODEL
     ? getModelSelectionStringOptionValue(selection, AUTO_TIER_OPTION_ID)
     : undefined;
-
-const FUSION_AUTO_TIERS: Readonly<Record<string, string>> = {
-  standard: "balance",
-  high: "hydrafusion",
-  max: "hydrafusion-max",
-};
-
-/** The tier a company sets for Auto, or null for Copilot's own default. */
-export const companyAutoTier = (company: CompanyModelSettings | undefined): string | null =>
-  company?.fusionTier === undefined
-    ? (company?.autoTier ?? null)
-    : (FUSION_AUTO_TIERS[company.fusionTier] ?? null);
 
 /** The custom agent to run as, or undefined for Copilot's own. */
 export function copilotAgent(selection: ModelSelection): string | undefined {
@@ -164,13 +108,9 @@ function promptBudgets(model: CopilotModel) {
   const largest = model.capabilities.limits?.max_prompt_tokens;
   const long = prices?.longContext?.maxPromptTokens;
   const standard = prices?.maxPromptTokens;
-  if (long === undefined || standard === undefined || long <= standard) {
-    return { standard: largest, longIsFree: false };
-  }
-  const longIsFree = (
-    ["inputPrice", "outputPrice", "cacheReadPrice", "cacheWritePrice", "cacheWrite1hPrice"] as const
-  ).every((price) => (prices?.longContext?.[price] ?? prices?.[price]) === prices?.[price]);
-  return { standard, long, longIsFree };
+  return long === undefined || standard === undefined || long <= standard
+    ? { standard: largest }
+    : { standard, long };
 }
 
 export function copilotContextWindow(
@@ -180,41 +120,33 @@ export function copilotContextWindow(
   const model = models.find(({ id }) => id === selection.model);
   if (model === undefined) return undefined;
   const { standard, long } = promptBudgets(model);
-  return contextTier(selection, model) === "long_context" ? (long ?? standard) : standard;
+  return getModelSelectionStringOptionValue(selection, "contextWindow") === "long_context"
+    ? (long ?? standard)
+    : standard;
 }
-
-/**
- * Copilot still calls the model "Auto" where it runs as Fusion, and leaves the renaming to its
- * clients. A plan without the higher tiers gets Fusion too, with those tiers marked unavailable.
- */
-const isFusion = (tiers: ReadonlyArray<CopilotAutoTier>) =>
-  tiers.some(({ type }) => type === "fusion");
 
 const autoTierDescriptors = (
   tiers: ReadonlyArray<CopilotAutoTier>,
-): ReadonlyArray<ProviderOptionDescriptor> => {
-  const usable = tiers.filter(({ status }) => status?.enabled === true);
-  const preferred = usable.find(({ isDefault }) => isDefault) ?? usable[0];
-  return usable.length < (isFusion(tiers) ? 1 : 2)
+): ReadonlyArray<ProviderOptionDescriptor> =>
+  tiers.length < 2
     ? []
     : [
         {
           id: AUTO_TIER_OPTION_ID,
-          label: isFusion(tiers) ? "Effort Level" : "Tier",
+          label: "Tier",
           type: "select",
-          options: usable.map(({ id, displayName, description }) => ({
+          options: tiers.map(({ id, displayName, description, isDefault }) => ({
             id,
-            label: displayName.trim() || id,
+            label: displayName,
             ...(description?.trim() ? { description: description.trim() } : {}),
-            ...(id === preferred?.id ? { isDefault: true } : {}),
+            ...(isDefault ? { isDefault } : {}),
           })),
         },
       ];
-};
 
 function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDescriptor> {
   const efforts = model.supportedReasoningEfforts ?? [];
-  const { standard, long, longIsFree } = promptBudgets(model);
+  const { standard, long } = promptBudgets(model);
   return [
     ...(efforts.length === 0
       ? []
@@ -238,53 +170,34 @@ function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDes
             label: "Context Window",
             type: "select" as const,
             options: [
-              { id: "default", label: formatTokens(standard), isDefault: !longIsFree },
-              {
-                id: "long_context",
-                label: formatTokens(long),
-                isDefault: longIsFree,
-                ...(longIsFree ? {} : { description: "Costs more per token" }),
-              },
+              { id: "default", label: formatTokens(standard), isDefault: true },
+              { id: "long_context", label: formatTokens(long) },
             ],
           },
         ]),
   ];
 }
 
-/** What GitHub publishes about a model, such as how long its provider keeps data. */
-function modelNotice(model: CopilotModel): string | undefined {
-  const texts = [
-    model.warningText?.dataRetention,
-    ...[model.warningMessages, model.issues, model.infoMessages].flatMap((messages) =>
-      (messages ?? []).map(({ message }) => message),
-    ),
-  ].flatMap((text) => text?.replace(/\[([^\]]+)\]\(([^)\s]+)\)/gu, "$1 ($2)").trim() || []);
-  return texts.length === 0 ? undefined : [...new Set(texts)].join(" ");
-}
-
 export function copilotProviderModels(
   models: ReadonlyArray<CopilotModel>,
   autoTiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ServerProviderModel> {
-  return models.flatMap((model) => {
-    // Copilot lists Fusion's higher levels as models too, but runs them as levels of Auto.
-    if (model.policy?.state === "disabled" || needsExperimentalMode(model.id)) return [];
-    const notice = modelNotice(model);
-    return [
-      {
-        slug: model.id,
-        name:
-          model.id === COPILOT_AUTO_MODEL && isFusion(autoTiers) ? "Copilot Fusion" : model.name,
-        isCustom: false,
-        ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
-        ...(notice === undefined ? {} : { notice }),
-        capabilities: createModelCapabilities({
-          optionDescriptors:
-            model.id === COPILOT_AUTO_MODEL
-              ? autoTierDescriptors(autoTiers)
-              : optionDescriptors(model),
-        }),
-      },
-    ];
-  });
+  return models.flatMap((model) =>
+    model.policy?.state === "disabled"
+      ? []
+      : [
+          {
+            slug: model.id,
+            name: model.name,
+            isCustom: false,
+            ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
+            capabilities: createModelCapabilities({
+              optionDescriptors:
+                model.id === COPILOT_AUTO_MODEL
+                  ? autoTierDescriptors(autoTiers)
+                  : optionDescriptors(model),
+            }),
+          },
+        ],
+  );
 }

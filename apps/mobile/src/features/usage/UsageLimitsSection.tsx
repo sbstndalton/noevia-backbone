@@ -268,7 +268,7 @@ export function ResetCredits(props: {
   const consume = useAtomCommand(serverEnvironment.consumeResetCredit, {
     reportFailure: false,
   });
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
@@ -276,10 +276,10 @@ export function ResetCredits(props: {
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    setBusyKey(choice.key);
+    setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
-    setBusyKey(null);
+    setBusy(false);
     if (result._tag === "Success") {
       setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
       return;
@@ -303,8 +303,8 @@ export function ResetCredits(props: {
           {choice.availableCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ disabled: busyKey !== null || !canManageProviders }}
-              disabled={busyKey !== null || !canManageProviders}
+              accessibilityState={{ disabled: busy || !canManageProviders }}
+              disabled={busy || !canManageProviders}
               onPress={() => confirm(choice)}
               className={
                 dense
@@ -319,9 +319,7 @@ export function ResetCredits(props: {
                     : "text-sm font-t3-medium text-foreground"
                 }
               >
-                {busyKey === choice.key
-                  ? gt({ context: "reset credit is being used" })`Using…`
-                  : choice.actionLabel}
+                {busy ? gt({ context: "reset credit is being used" })`Using…` : choice.actionLabel}
               </Text>
             </Pressable>
           ) : null}

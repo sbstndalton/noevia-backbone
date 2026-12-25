@@ -197,11 +197,7 @@ export function ThreadDetailsPrRow({
     pendingAction === "ready" || pendingAction === "merge"
       ? pendingAction
       : resolveThreadPanelPullRequestAction(detail);
-  const mergeBlockedReason =
-    rowAction === "merge" && detail?.unresolvedThreadsBlockMerge
-      ? gt`Resolve all threads before merging`
-      : null;
-  if (confirmingMerge && (rowAction !== "merge" || mergeBlockedReason !== null)) {
+  if (confirmingMerge && rowAction !== "merge") {
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
@@ -623,12 +619,10 @@ export function ThreadDetailsPrRow({
                     part="meta"
                     tone={trailingAction.destructive ? "destructive" : "primary"}
                     disabled={actionPending || handoff !== null}
-                    aria-disabled={mergeBlockedReason !== null || undefined}
-                    aria-description={mergeBlockedReason ?? undefined}
-                    onClick={mergeBlockedReason === null ? trailingAction.onClick : undefined}
+                    onClick={trailingAction.onClick}
                   />
                 }
-                label={mergeBlockedReason ?? trailingAction.tooltip}
+                label={trailingAction.tooltip}
               >
                 {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
                 {trailingAction.suffix}

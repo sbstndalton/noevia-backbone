@@ -194,7 +194,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const { state: asset } = useShownAssetUrl(
+  const { state: asset, refused } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
       ? {
@@ -207,10 +207,9 @@ function AttachmentContent(props: {
       : null,
   );
   const url = asset._tag === "Success" ? asset.url : null;
-  // The file cannot be had (refused, or never loaded and the environment is away): say so instead
-  // of loading forever. A URL that already resolved stays a Success through a dropped connection,
-  // so a viewer that is already open does not close.
-  const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
+  // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
+  // dropped connection is not that, and must not close a viewer that is already open.
+  const unavailable = refused && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =

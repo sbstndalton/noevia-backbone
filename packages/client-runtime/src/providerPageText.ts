@@ -1,15 +1,9 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, msg } from "gt-i18n";
 
-import {
-  missingProviderProgram,
-  type ProviderInstanceEnablement,
-} from "./providerInstanceSettings.ts";
-import {
-  getProviderInstanceSummary,
-  getProviderVersionLabel,
-  providerStatusTone,
-} from "./providerStatus.ts";
+import type { ProviderInstanceEnablement } from "./providerInstanceSettings.ts";
+import { matrixStateLabel } from "./environmentMatrix.ts";
+import { getProviderVersionLabel } from "./providerStatus.ts";
 import { providerCellState } from "./providersMatrix.ts";
 import { providerVersionState } from "./providerUpdate.ts";
 
@@ -26,7 +20,6 @@ export const firstSentence = (text: string): string =>
     .split(/(?<=[.!?])\s/u, 1)[0]!;
 
 export interface ProviderPageStatus {
-  readonly dot: ReturnType<typeof providerStatusTone>;
   readonly text: string;
   /** What is wrong, when no other row of the page says it. */
   readonly line: string | null;
@@ -34,19 +27,15 @@ export interface ProviderPageStatus {
   readonly full: string | null;
 }
 
-/** How a provider is doing, in the words the list has for it. */
+/** How a provider is doing, in a word or two. */
 export function providerPageStatus(
   provider: ServerProvider | undefined,
   enablement: ProviderInstanceEnablement,
-  config: unknown,
   resolve: M = mSource,
 ): ProviderPageStatus {
   const state = providerCellState(provider, enablement);
   const said = provider?.message?.trim() || provider?.unavailableReason?.trim() || null;
-  const enabled = enablement.enabled || enablement.mixed;
-  const summary = getProviderInstanceSummary(provider, enabled, resolve);
-  const text = summary.account ?? summary.headline;
-  const dot = providerStatusTone(provider, enabled);
+  const text = resolve(state.kind === "sign-in" ? msg("Not signed in") : matrixStateLabel(state));
   // The Account section offers the sign-in, and the install where T3 Code can do it.
   if (
     state.kind !== "failed" ||
@@ -55,14 +44,12 @@ export function providerPageStatus(
     providerVersionState(provider, { enabled: true, dispatching: false }).advisory?.emphasis ===
       "strong"
   ) {
-    return { dot, text, line: null, full: null };
+    return { text, line: null, full: null };
   }
-  const missing = missingProviderProgram(provider, config, resolve);
   return {
-    dot,
     text,
     line: provider.installed && said !== null ? firstSentence(said) : null,
-    full: missing === null ? said : `${missing.title}. ${missing.detail}`.replaceAll("`", ""),
+    full: said,
   };
 }
 
@@ -153,7 +140,7 @@ export function providerVersionRow(
       }
     : {
         label: advisory.title,
-        does: { kind: "explain", text: advisory.detail ?? advisory.title },
+        does: { kind: "explain", text: advisory.detail },
         isUpdating,
         failure,
         footer: null,

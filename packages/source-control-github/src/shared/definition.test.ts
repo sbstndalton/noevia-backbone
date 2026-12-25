@@ -172,7 +172,7 @@ describe("GitHub media URLs", () => {
 });
 
 describe("GitHub repository page URLs", () => {
-  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url), false);
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url));
 
   it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
     expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(

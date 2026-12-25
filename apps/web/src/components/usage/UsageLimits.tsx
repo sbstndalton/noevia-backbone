@@ -285,16 +285,16 @@ export function useResetCredit(environmentId: EnvironmentId) {
   // Kept after close so the dialog's text survives its exit animation.
   const [choice, setChoice] = useState<ResetCreditChoice | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async () => {
     setConfirming(false);
     if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    setBusyKey(choice.key);
+    setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
-    setBusyKey(null);
+    setBusy(false);
     if (result._tag === "Success") {
       setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
       return;
@@ -308,16 +308,7 @@ export function useResetCredit(environmentId: EnvironmentId) {
     setConfirming(true);
   };
 
-  return {
-    canManageProviders,
-    choice,
-    confirming,
-    setConfirming,
-    confirm,
-    busyKey,
-    status,
-    redeem,
-  };
+  return { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem };
 }
 
 /** Require confirmation because redemption spends credits. Mount outside popovers, which stack above
@@ -368,16 +359,8 @@ export function ResetCredits({
   readonly credits: ServerProviderResetCredits;
   readonly now: number;
 }) {
-  const {
-    canManageProviders,
-    choice,
-    confirming,
-    setConfirming,
-    confirm,
-    busyKey,
-    status,
-    redeem,
-  } = useResetCredit(environmentId);
+  const { canManageProviders, choice, confirming, setConfirming, confirm, busy, status, redeem } =
+    useResetCredit(environmentId);
   const gt = useGT();
   const m = useMessages();
   if (credits.availableCount === 0 && status === null) return null;
@@ -390,10 +373,10 @@ export function ResetCredits({
             <Button
               size="xs"
               variant="outline"
-              disabled={busyKey !== null || !canManageProviders}
+              disabled={busy || !canManageProviders}
               onClick={() => confirm(choice)}
             >
-              {busyKey === choice.key ? gt`Using…` : choice.actionLabel}
+              {busy ? gt`Using…` : choice.actionLabel}
             </Button>
           ) : null}
         </div>

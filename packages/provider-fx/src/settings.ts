@@ -17,8 +17,8 @@ export const FxSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("fx").pipe(
       Schema.annotateKey({
-        title: "Command",
-        description: "Program to run, as a name or a full path.",
+        title: "Binary path",
+        description: "Path to the fx binary. All fx instances on this machine share its fx login.",
         providerSettingsForm: { placeholder: "fx", clearWhenEmpty: "omit" },
       }),
     ),

@@ -33,7 +33,6 @@ import {
 const STEP_METADATA = 5;
 const METADATA_TOOL_CALL = 4;
 const STEP_PLANNER_RESPONSE = 20;
-const PLANNER_REPLY_TEXT = 1;
 const PLANNER_TOOL_CALLS = 7;
 const STEP_INVOKE_SUBAGENT = 143;
 const INVOKE_SPECS = 9;
@@ -195,18 +194,11 @@ const decodeInvokeRecord = safely((payload): InvokeRecord | undefined => {
   };
 });
 
-/** What a protobuf `PLANNER_RESPONSE` step payload answered; `undefined` if unreadable. */
-export const antigravityPlannerStepReply = safely((payload) => {
+/** Whether a protobuf `PLANNER_RESPONSE` step payload contains tool calls; `undefined` if unreadable. */
+export const antigravityPlannerStepHasToolCalls = safely((payload): boolean | undefined => {
   const planner = message(payload, STEP_PLANNER_RESPONSE);
   if (planner === undefined) return undefined;
-  return {
-    hasToolCalls: messages(planner, PLANNER_TOOL_CALLS).length > 0,
-    // Every turn end reads this; bytes stop at the first word instead of decoding a long reply.
-    blank:
-      message(planner, PLANNER_REPLY_TEXT)?.every(
-        (byte) => byte === 0x20 || (byte >= 0x09 && byte <= 0x0d),
-      ) === true,
-  };
+  return messages(planner, PLANNER_TOOL_CALLS).length > 0;
 });
 
 const plannerInvokeCallIds = safely((payload): ReadonlyArray<string> => {

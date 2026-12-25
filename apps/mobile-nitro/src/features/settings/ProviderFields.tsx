@@ -12,7 +12,7 @@ import {
 import {
   providerConfigSecret,
   type ProviderSecretSetting,
-  providerSignInSecret,
+  providerSetupSecrets,
 } from "@t3tools/client-runtime/provider-secret-forms";
 import {
   nextProviderConfigWithFieldValue,
@@ -29,7 +29,6 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { ActionRow, ChoiceRow, FieldRow, ToggleRow } from "./controls.tsx";
-import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 
 const HIDDEN_VALUE = "••••••••";
 
@@ -47,9 +46,9 @@ function SecretRow(props: {
   const m = useMessages();
   const { saved, stored } = props.setting;
   return (
-    <MatrixListRow
+    <GroupedRow
       title={props.setting.label}
-      value={
+      detail={
         isSecretReference(saved)
           ? saved.reference
           : stored
@@ -63,31 +62,28 @@ function SecretRow(props: {
   );
 }
 
-export interface ProviderSignInKeyRow {
-  readonly row: ReactNode;
-  readonly footer?: string;
-}
-
-/** The key a provider can use in place of a sign-in, for its Account section. */
-export function providerSignInKeyRow(props: {
-  readonly description: ProviderInstanceDescription;
-  readonly disabled: boolean;
-  readonly onOpenSecret: (setting: ProviderSecretSetting) => void;
-}): ProviderSignInKeyRow | null {
-  const setting = providerSignInSecret(props.description);
-  if (setting === null) return null;
-  const isSet = setting.stored || setting.saved !== undefined;
-  return {
-    row: (
+/** Variables the driver names itself, such as an API key. Sections are direct children of a page. */
+export function providerSetupSections(
+  m: MessageResolver,
+  props: {
+    readonly description: ProviderInstanceDescription;
+    readonly disabled: boolean;
+    readonly onOpenSecret: (setting: ProviderSecretSetting) => void;
+  },
+): ReadonlyArray<ReactNode> {
+  return providerSetupSecrets(props.description).map((setting, index) => (
+    <GroupedSection
+      key={setting.id}
+      {...(index === 0 ? { title: m(msg("Setup")) } : {})}
+      {...footerOf(setting.description, setting.managedReason)}
+    >
       <SecretRow
-        key="sign-in-key"
-        setting={isSet ? setting : { ...setting, label: setting.action }}
+        setting={setting}
         disabled={props.disabled}
         onPress={() => props.onOpenSecret(setting)}
       />
-    ),
-    ...footerOf(setting.description, setting.managedReason),
-  };
+    </GroupedSection>
+  ));
 }
 
 /** The driver's own settings, one section each so its footer explains only that setting. */
@@ -211,7 +207,8 @@ export function ProviderEnvironmentSection(props: {
       title={m(msg("Environment variables"))}
       separated
       {...footerOf(
-        m(msg("Set each time this provider starts, for example an API key or a base URL.")),
+        m(msg("API keys, base URLs, and other per-instance CLI settings.")),
+        m(msg("Sensitive values are stored separately and never returned to the app.")),
         locks !== undefined &&
           (locks.wholeEnvironment ||
             environment.some((variable) => locks.environmentNames.has(variable.name)))

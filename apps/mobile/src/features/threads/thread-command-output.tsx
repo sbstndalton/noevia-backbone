@@ -44,8 +44,7 @@ export function ThreadCommandOutput(props: {
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
   const spans = useMemo(
-    () =>
-      terminalOutputSpans(text.replaceAll("\t", "    "), TERMINAL_PALETTES[props.themeAppearance]),
+    () => terminalOutputSpans(text, TERMINAL_PALETTES[props.themeAppearance]),
     [text, props.themeAppearance],
   );
   if (text.length === 0 && data?.savedOutputPath === undefined) {

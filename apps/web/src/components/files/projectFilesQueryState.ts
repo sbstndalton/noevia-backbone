@@ -161,18 +161,11 @@ export function updateUnsavedProjectFile(
   });
 }
 
-/** Whether a file has typed text that is not on disk, going by the finished saves. */
-export const hasUnsavedProjectFile = (): boolean =>
+/** Whether a draft waits until the person chooses between it and the file on disk. */
+export const isAnyFileChangedOnDisk = (): boolean =>
   [...unsavedFileMounts.keys()].some((atom) => {
     const file = appAtomRegistry.get(atom);
-    if (file?.saved !== false) return false;
-    // An edit taken back leaves the text the file already holds.
-    const revision = fileContentRevision(file.data.contents);
-    const isFileText =
-      !file.changedOnDisk &&
-      !!file.replaces?.length &&
-      file.replaces.every((replaced) => replaced === revision);
-    return !isFileText;
+    return file?.saved === false && file.changedOnDisk;
   });
 
 export function confirmProjectFileQueryData(

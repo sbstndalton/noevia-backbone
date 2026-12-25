@@ -1,8 +1,5 @@
 export type RichTextMark = "bold" | "italic" | "strike" | "code";
 
-/** A line the composer draws as a divider. */
-export const RULE_LINE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
-
 interface RichTextSpan {
   text: string;
   marks: RichTextMark[];

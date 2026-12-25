@@ -617,11 +617,7 @@ describe("merge request reads", () => {
 
       expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
         _tag: "Failure",
-        failure: {
-          operation: "getChangeRequest",
-          reason: "not-found",
-          detail: "GitLab project or resource not found.",
-        },
+        failure: { operation: "getChangeRequest", reason: "not-found" },
       });
     }),
   );

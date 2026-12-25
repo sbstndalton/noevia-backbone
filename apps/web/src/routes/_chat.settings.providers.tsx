@@ -38,7 +38,7 @@ function SettingsProvidersRoute() {
   return (
     <ProviderSettingsPanel
       environmentId={environment.environmentId}
-      instanceId={target.instanceId}
+      {...(target.instanceId ? { instanceId: target.instanceId } : {})}
       projectIds={
         scope.kind === "project" || scope.kind === "checkout"
           ? scope.members
@@ -46,6 +46,7 @@ function SettingsProvidersRoute() {
               .map((member) => member.id)
           : []
       }
+      scoped
     />
   );
 }

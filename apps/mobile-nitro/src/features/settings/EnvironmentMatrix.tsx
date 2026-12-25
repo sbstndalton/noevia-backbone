@@ -1,6 +1,5 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
-  type MatrixAside,
   type MatrixEnvironment,
   matrixColumnLabels,
   matrixColumnWidth,
@@ -10,7 +9,6 @@ import {
   matrixState,
   matrixStateLabel,
 } from "@t3tools/client-runtime/environment-matrix";
-import type { ProviderNote } from "@t3tools/client-runtime/providers-matrix";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
@@ -26,7 +24,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
-import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
 
 // The leading edge of ActionRow, which ends the list.
 const ROW_LEFT = 18;
@@ -35,9 +32,7 @@ const GRID_RIGHT = 4;
 const ICON_GAP = 14;
 
 export interface MatrixNote {
-  readonly tone?: "danger" | "warning" | "muted";
-  /** A colored dot before the text, which then says a state the row needs no other word for. */
-  readonly dot?: ProviderNote["dot"];
+  readonly tone: "danger" | "warning" | "muted";
   readonly text: string | Msg;
 }
 
@@ -60,7 +55,6 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
   readonly environments: ReadonlyArray<MatrixEnvironment>;
   readonly renderIcon: (row: Row) => ReactNode;
   readonly note: (row: Row) => MatrixNote | null;
-  readonly aside?: (row: Row) => MatrixAside | null;
   /** Absent for a list that only shows states. */
   readonly onOpen?: (row: Row) => void;
   readonly title?: string;
@@ -104,17 +98,13 @@ export function EnvironmentMatrix<Row extends MatrixRow>(props: {
           }
           const only =
             props.marks === true && environments.length === 1 ? environments[0] : undefined;
-          const note = props.note(row);
-          const saysState = note?.dot !== undefined && environments.length === 1;
-          const count =
-            only === undefined && !saysState ? matrixCount(row, environments) : undefined;
+          const count = only === undefined ? matrixCount(row, environments) : undefined;
           return (
             <MatrixListRow
               key={row.key}
               leading={props.renderIcon(row)}
               title={row.name}
-              aside={props.aside?.(row) ?? null}
-              note={note}
+              note={props.note(row)}
               oneLine
               {...(count === undefined ? {} : { value: m(count) })}
               {...(only === undefined
@@ -287,7 +277,6 @@ function StateMark({ state }: { readonly state: MatrixState }) {
 export function MatrixListRow(props: {
   readonly title: string;
   readonly tone?: "action" | "danger";
-  readonly aside?: MatrixAside | null;
   readonly note?: MatrixNote | null | undefined;
   /** Cuts the title and the note off after one line, where the row's page has them in full. */
   readonly oneLine?: boolean;
@@ -312,7 +301,7 @@ export function MatrixListRow(props: {
   const m = useMessages();
   const theme = useTheme();
   const size = useTextRoles();
-  const { note, action, menu, onPress, aside } = props;
+  const { note, action, menu, onPress } = props;
   const disabled = props.disabled === true;
   const lines = props.oneLine === true ? 1 : 0;
   const split = action !== undefined && menu !== undefined;
@@ -340,69 +329,33 @@ export function MatrixListRow(props: {
     <>
       {props.leading}
       <View layout={{ flex: 1, gap: 2 }}>
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text
+          fontSize={size("body")}
+          color={
+            props.tone === "action"
+              ? theme.primaryText
+              : props.tone === "danger"
+                ? theme.danger
+                : theme.foreground
+          }
+          numberOfLines={lines}
+        >
+          {props.title}
+        </Text>
+        {note == null ? null : (
           <Text
-            fontSize={size("body")}
+            fontSize={size("footnote")}
             color={
-              props.tone === "action"
-                ? theme.primaryText
-                : props.tone === "danger"
-                  ? theme.danger
-                  : theme.foreground
+              note.tone === "danger"
+                ? theme.danger
+                : note.tone === "warning"
+                  ? theme.warningForeground
+                  : theme.muted
             }
             numberOfLines={lines}
-            layout={{ flexShrink: 1 }}
           >
-            {props.title}
+            {m(note.text)}
           </Text>
-          {aside == null ? null : (
-            <View
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                flexShrink: 0,
-                maxWidth: "45%",
-              }}
-            >
-              <Text
-                fontSize={size("footnote")}
-                color={theme.muted}
-                numberOfLines={1}
-                layout={{ flexShrink: 1 }}
-              >
-                {aside.text}
-              </Text>
-              {aside.notice === null ? null : (
-                <Icon
-                  name="arrow.up.circle"
-                  size={15}
-                  color={
-                    aside.notice.tone === "warning" ? theme.warningForeground : theme.iconMuted
-                  }
-                />
-              )}
-            </View>
-          )}
-        </View>
-        {note == null ? null : (
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-            {note.dot === undefined ? null : <ProviderStatusDot tone={note.dot} />}
-            <Text
-              fontSize={size("footnote")}
-              color={
-                note.tone === "danger"
-                  ? theme.danger
-                  : note.tone === "warning"
-                    ? theme.warningForeground
-                    : theme.muted
-              }
-              numberOfLines={lines}
-              layout={{ flexShrink: 1 }}
-            >
-              {m(note.text)}
-            </Text>
-          </View>
         )}
       </View>
       {props.valueIcon}

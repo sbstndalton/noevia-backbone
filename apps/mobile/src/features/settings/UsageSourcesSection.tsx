@@ -1,17 +1,15 @@
 import { settleFormSave, startFormSave } from "@t3tools/client-runtime/environment-form";
 import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-matrix";
 import {
+  addUsageSourceTo,
   buildUsageSourceRows,
   hasUsageSourceInput,
   sameSentUsageSource,
-  saveUsageSource,
   toggleUsageSourceEnvironment,
   type UsageSourceForm,
   usageSourceForm,
   usageSourceKindLabel,
   usageSourceLock,
-  type UsageSourceRow,
-  usageSourceRowNote,
   usageSourceView,
 } from "@t3tools/client-runtime/usage-sources";
 import { useNavigation } from "@react-navigation/native";
@@ -53,7 +51,7 @@ export function UsageSourcesSection(props: {
     <>
       {props.hidden ? null : (
         <EnvironmentMatrix
-          title={gt`Usage sources`}
+          title={gt`Usage providers`}
           rows={rows}
           environments={online}
           renderIcon={() => (
@@ -66,7 +64,7 @@ export function UsageSourcesSection(props: {
               />
             </View>
           )}
-          note={(row) => usageSourceRowNote(row, m)}
+          note={({ kind }) => ({ tone: "muted", text: usageSourceKindLabel(kind, m) })}
           onOpen={({ key }) =>
             pushSettingsPage(navigation, "SettingsUsageSource", { sourceKey: key })
           }
@@ -75,7 +73,7 @@ export function UsageSourcesSection(props: {
             <Text textRole="body" className="px-4 py-3 text-foreground-muted">
               {online.some(({ config }) => config === null)
                 ? gt`Loading…`
-                : gt`No usage sources yet`}
+                : gt`No usage sources configured.`}
             </Text>
           )}
           {online.some((environment) => usageSourceLock(environment) === null) ? (
@@ -88,33 +86,24 @@ export function UsageSourcesSection(props: {
         </EnvironmentMatrix>
       )}
       {adding ? (
-        <UsageSourceSheet
-          environments={environments}
-          editing={null}
-          onClose={() => setAdding(false)}
-        />
+        <AddUsageSourceSheet environments={environments} onClose={() => setAdding(false)} />
       ) : null}
     </>
   );
 }
 
-/** Adds a hub or an HTTP endpoint to one or several environments, or edits it wherever it is. */
-export function UsageSourceSheet(props: {
+/** Adds a hub or an HTTP endpoint to one or several environments. */
+function AddUsageSourceSheet(props: {
   readonly environments: ReadonlyArray<ProvidersEnvironment>;
-  readonly editing: UsageSourceRow | null;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { environments, editing } = props;
-  const [form, setForm] = useState(() => usageSourceForm(environments, editing));
+  const { environments } = props;
+  const [form, setForm] = useState(() => usageSourceForm(environments));
   const [closed, setClosed] = useState(false);
   const scroll = useRef<SheetFormHandle | null>(null);
-  const { targets, secretSources, problems, storedKey, keyNote, source } = usageSourceView(
-    form,
-    environments,
-    m,
-  );
+  const { targets, secretSources, problems, source } = usageSourceView(form, environments, m);
   const { fixed } = targets;
   const saving = form.choice.saving.size > 0;
   // A save whose reply was lost completes when its environment reconnects and reports the source.
@@ -139,13 +128,13 @@ export function UsageSourceSheet(props: {
       attempted: true,
       choice: startFormSave(current.choice, targets.chosen),
     }));
-    const { sent, outcome } = await saveUsageSource(
+    const { sent, outcome } = await addUsageSourceTo(
       targets.chosen,
-      form,
       source,
       (environmentId) =>
         appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.usageLimitSources,
       updateUsageSources,
+      form.choice.attempt?.draft,
     );
     setForm((current) => ({
       ...current,
@@ -156,7 +145,7 @@ export function UsageSourceSheet(props: {
   };
   return (
     <Sheet
-      title={editing === null ? gt`Add usage source` : gt`Edit usage source`}
+      title={gt`Add usage source`}
       fullHeight
       open={!done}
       dismissDisabled={saving}
@@ -174,7 +163,7 @@ export function UsageSourceSheet(props: {
           : undefined
       }
       confirm={{
-        label: editing === null ? gt`Add` : gt`Save`,
+        label: gt`Add`,
         loading: saving,
         disabled: targets.chosen.length === 0 && targets.waiting.length > 0,
         onPress: () => void save(),
@@ -195,27 +184,28 @@ export function UsageSourceSheet(props: {
             }
           />
         ) : null}
-        {editing === null ? (
-          <ListSection
-            title={gt`Type`}
-            separated
-            footer={
-              http
-                ? gt`Reads an endpoint the environment can reach.`
-                : gt`Shows every account the hub pools.`
-            }
-          >
-            {(["cliproxy", "http"] as const).map((kind) => (
-              <ListChoiceRow
-                key={kind}
-                label={usageSourceKindLabel(kind, m)}
-                selected={form.kind === kind}
-                disabled={fixed}
-                onPress={() => change({ kind })}
-              />
-            ))}
-          </ListSection>
-        ) : null}
+        <ListSection
+          title={gt`Type`}
+          separated
+          footer={
+            http
+              ? gt`Reads an endpoint the environment can reach.`
+              : gt`Shows every account the hub pools.`
+          }
+        >
+          <ListChoiceRow
+            label={gt`CLIProxyAPI hub`}
+            selected={!http}
+            disabled={fixed}
+            onPress={() => change({ kind: "cliproxy" })}
+          />
+          <ListChoiceRow
+            label={gt`HTTP quota source`}
+            selected={http}
+            disabled={fixed}
+            onPress={() => change({ kind: "http" })}
+          />
+        </ListSection>
         <ListSection separated problem={form.attempted ? problems.get("url") : undefined}>
           <ListInputRow
             label={gt`URL`}
@@ -227,8 +217,8 @@ export function UsageSourceSheet(props: {
             onChangeText={(url) => change({ url })}
           />
           <ListInputRow
-            label={gt`Name`}
-            accessibilityLabel={gt`Name (optional)`}
+            label={gt`Label`}
+            accessibilityLabel={gt`Label (optional)`}
             placeholder={gt({ context: "a field that can be left empty" })`Optional`}
             value={form.label}
             disabled={fixed}
@@ -239,10 +229,10 @@ export function UsageSourceSheet(props: {
           title={http ? gt`Bearer token (optional)` : gt`Management key`}
           setting={{
             label: http ? gt`Bearer token (optional)` : gt`Management key`,
-            description: keyNote ?? gt`Stored on the environment and never returned to the app.`,
+            description: gt`Stored on the environment and never returned to the app.`,
             placeholder: undefined,
             secret: true,
-            stored: storedKey,
+            stored: false,
           }}
           draft={form.key}
           sources={secretSources}

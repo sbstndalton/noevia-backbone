@@ -16,7 +16,6 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 
 export function ChatGptAccountPicker({
@@ -28,8 +27,6 @@ export function ChatGptAccountPicker({
   disabled,
   canRemove,
   error,
-  signedIn,
-  removing,
 }: {
   open: boolean;
   methods: readonly ProviderAuthMethod[];
@@ -39,9 +36,6 @@ export function ChatGptAccountPicker({
   disabled: boolean;
   canRemove: boolean;
   error: string | null;
-  /** Another account replaces the current one, instead of signing in again. */
-  signedIn: boolean;
-  removing: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -62,7 +56,9 @@ export function ChatGptAccountPicker({
     >
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{signedIn ? gt`Switch ChatGPT account` : gt`Reconnect ChatGPT`}</DialogTitle>
+          <DialogTitle>
+            <T>Reconnect ChatGPT</T>
+          </DialogTitle>
           <DialogDescription>{m(CHATGPT_ACCOUNT_HINT)}</DialogDescription>
         </DialogHeader>
         <div className="px-6 pb-6">
@@ -101,7 +97,6 @@ export function ChatGptAccountPicker({
               disabled={disabled || !canRemove}
               onClick={() => onRemove(selectedMethodId)}
             >
-              {removing ? <Spinner aria-hidden /> : null}
               <T>Remove connection</T>
             </Button>
           ) : null}

@@ -12,6 +12,13 @@ const native = vi.hoisted(() => ({
 vi.mock("electron", () => ({
   net: { fetch: native.fetch },
   nativeImage: { createFromBuffer: native.createFromBuffer },
+  clipboard: { write: native.write },
+  ClipboardItem: class {
+    readonly blobs: Record<string, Blob>;
+    constructor(blobs: Record<string, Blob>) {
+      this.blobs = blobs;
+    }
+  },
 }));
 
 const mainFrame = { isDestroyed: vi.fn(() => false) };
@@ -37,7 +44,6 @@ const copyImage = (overrides: Partial<typeof params> = {}) =>
   copyContextMenuImage(
     contents as unknown as Electron.WebContents,
     { ...params, ...overrides } as unknown as Electron.ContextMenuParams,
-    native.write,
   );
 
 beforeEach(() => {
@@ -68,7 +74,9 @@ it.each(["https://example.com/image.png", `data:image/png;base64,${sourcePng.toS
     }
     expect(contents.copyImageAt).not.toHaveBeenCalled();
     expect(native.createFromBuffer).toHaveBeenCalledWith(sourcePng);
-    expect(native.write).toHaveBeenCalledWith(Buffer.from("png"));
+    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
+    expect(blob.type).toBe("image/png");
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from("png"));
   },
 );
 
@@ -79,7 +87,8 @@ it.each([["WebP", "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAUAmJaQAA3AA/vz0AAA="
     native.image.isEmpty.mockReturnValue(true);
     contents.executeJavaScriptInIsolatedWorld.mockResolvedValue(Uint8Array.from(sourcePng).buffer);
     await copyImage();
-    expect(native.write).toHaveBeenCalledWith(sourcePng);
+    const blob = native.write.mock.calls[0]?.[0][0].blobs["image/png"] as Blob;
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(sourcePng);
     expect(native.image.toPNG).not.toHaveBeenCalled();
   },
 );

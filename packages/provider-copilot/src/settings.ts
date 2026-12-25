@@ -12,8 +12,8 @@ export const CopilotSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("copilot").pipe(
       Schema.annotateKey({
-        title: "Command",
-        description: "Program to run, as a name or a full path.",
+        title: "Binary path",
+        description: "Path to the GitHub Copilot CLI binary.",
         providerSettingsForm: { placeholder: "copilot", clearWhenEmpty: "omit" },
       }),
     ),

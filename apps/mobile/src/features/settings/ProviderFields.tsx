@@ -12,7 +12,7 @@ import {
 import {
   providerConfigSecret,
   type ProviderSecretSetting,
-  providerSignInSecret,
+  providerSetupSecrets,
 } from "@t3tools/client-runtime/provider-secret-forms";
 import {
   nextProviderConfigWithFieldValue,
@@ -23,7 +23,6 @@ import {
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT } from "gt-react-native";
-import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -68,31 +67,18 @@ function SecretRow(props: {
   );
 }
 
-export interface ProviderSignInKeyRow {
-  readonly row: ReactNode;
-  readonly footer: string | undefined;
-}
-
-/** The key a provider can use in place of a sign-in, for its Account section. */
-export function providerSignInKeyRow({
-  description,
-  disabled,
-  onOpenSecret,
-}: Pick<SectionsProps, "description" | "disabled" | "onOpenSecret">): ProviderSignInKeyRow | null {
-  const setting = providerSignInSecret(description);
-  if (setting === null) return null;
-  const isSet = setting.stored || setting.saved !== undefined;
-  return {
-    row: (
-      <SecretRow
-        key="sign-in-key"
-        setting={isSet ? setting : { ...setting, label: setting.action }}
-        disabled={disabled}
-        onPress={() => onOpenSecret(setting)}
-      />
-    ),
-    footer: footerOf(setting.description, setting.managedReason),
-  };
+/** Variables the driver names itself, such as an API key. */
+export function ProviderSetupSections({ description, disabled, onOpenSecret }: SectionsProps) {
+  const gt = useGT();
+  return providerSetupSecrets(description).map((setting, index) => (
+    <SettingsSection
+      key={setting.id}
+      title={index === 0 ? gt`Setup` : undefined}
+      footer={footerOf(setting.description, setting.managedReason)}
+    >
+      <SecretRow setting={setting} disabled={disabled} onPress={() => onOpenSecret(setting)} />
+    </SettingsSection>
+  ));
 }
 
 /** The driver's own settings, one section each so its footer explains only that setting. */
@@ -235,7 +221,8 @@ export function ProviderEnvironmentSection({
       title={gt`Environment variables`}
       separated
       footer={footerOf(
-        gt`Set each time this provider starts, for example an API key or a base URL.`,
+        gt`API keys, base URLs, and other per-instance CLI settings.`,
+        gt`Sensitive values are stored separately and never returned to the app.`,
         locks !== undefined &&
           (locks.wholeEnvironment ||
             environment.some((variable) => locks.environmentNames.has(variable.name)))

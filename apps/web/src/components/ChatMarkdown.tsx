@@ -7,6 +7,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
+  isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -147,6 +148,7 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 import {
@@ -231,7 +233,7 @@ import {
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement, Root as HastRoot } from "hast";
+import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -256,10 +258,8 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
-import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
-import { markdownUrlTransform } from "./chat/markdownUrlTransform";
-import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
+import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -279,11 +279,6 @@ interface ChatMarkdownProps {
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
-  /**
-   * A tree that is already parsed and sanitized, with its URLs transformed; positions in it are
-   * offsets into `text`. The options that change how `text` parses do nothing then.
-   */
-  tree?: HastRoot | undefined;
   cwd: string | undefined;
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
@@ -467,8 +462,35 @@ type MarkdownComponents = {
   >;
 };
 
+// react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
+const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
+function safeUrl(value: string): string {
+  const colon = value.indexOf(":");
+  const before = (character: string) => {
+    const at = value.indexOf(character);
+    return at !== -1 && colon > at;
+  };
+  return colon === -1 ||
+    before("/") ||
+    before("?") ||
+    before("#") ||
+    SAFE_PROTOCOL.test(value.slice(0, colon))
+    ? value
+    : "";
+}
+
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
   parseThreadLinkHref(href, threadLinkOrigins(environmentId));
+
+function markdownUrlTransform(href: string) {
+  if (parseAssistantCitationHref(href)) return href;
+  if (parseComposerContextHref(href)) return href;
+  if (parseThreadLinkHref(href)) return href;
+  if (isWindowsDrivePathHref(href)) return href;
+  if (isLocalEditorFileHref(href)) return href;
+  if (parseMarkdownSandboxFileLink(href)) return href;
+  return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
+}
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
 
@@ -711,20 +733,6 @@ function fileLinkSourcesKey(
   return JSON.stringify([hrefList, spanList]);
 }
 
-/** As fileLinkSourcesKey, for text that is already parsed. */
-function treeFileLinkSourcesKey(tree: HastRoot, base: MarkdownLinkBase): string {
-  const hrefs = new Set<string>();
-  const spans = new Set<string>();
-  for (const node of markdownFileChips(tree, base).keys()) {
-    if (node.tagName === "code") spans.add(hastPlainTextDeep(node).trim());
-    else {
-      const href = node.properties.href ?? chatMarkdownImageSource(node.properties)?.authoredSrc;
-      hrefs.add(normalizeMarkdownLinkHrefKey(String(href)));
-    }
-  }
-  return JSON.stringify([[...hrefs], [...spans]]);
-}
-
 function resolveFileLinkSources(
   key: string,
   cwd: string | undefined,
@@ -756,7 +764,6 @@ function resolveFileLinkSources(
 function useChatMarkdownState(
   {
     text,
-    tree,
     inline = false,
     cwd,
     agentDirectories,
@@ -951,7 +958,7 @@ function useChatMarkdownState(
     (resolvedStreamingBlocks !== null
       ? getPrefixTextFlags(resolvedStreamingBlocks.finished).mayHaveIssueLink ||
         mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail)
-      : mayContainStandaloneIssueLink(tree ? hastUrls(tree).join("\n") : text));
+      : mayContainStandaloneIssueLink(text));
   const issueTrackers =
     useEnvironmentQuery(
       hasStandaloneIssueLink && environmentId !== null
@@ -1025,7 +1032,7 @@ function useChatMarkdownState(
   const fileLinksKey = sourceControlContent
     ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-      `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
+      `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths);
   const resolveThreadPullRequest = (
@@ -1656,14 +1663,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
-    // Functions, as most links are not cards and `text` can be long.
-    const leadsBlock = () =>
-      before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
-    const endsBlock = () => after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
+    const leading = before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
+    const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
-      return (
-        <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
-      );
+      return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
     if (threadLink) {
@@ -1686,12 +1689,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (contextReference) {
       const label = hastPlainTextDeep(node) || contextReference.contextId;
       return renderContextReference ? (
-        renderContextReference({
-          ...contextReference,
-          label,
-          leading: leadsBlock(),
-          trailing: endsBlock(),
-        })
+        renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
       );
@@ -2626,7 +2624,6 @@ function getFinishedMarkdownElements(
 
 function ChatMarkdown({
   text,
-  tree,
   className,
   inline = false,
   lineBreaks = false,
@@ -2657,7 +2654,7 @@ function ChatMarkdown({
   const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
-      { text, tree, inline, ...props },
+      { text, inline, ...props },
       canSplitStreamingBlocks ? streamingBlocks : undefined,
     );
   const searching = use(MarkdownFindContext);
@@ -2680,33 +2677,28 @@ function ChatMarkdown({
           streamingBlocks.tail.includes("★ Insight")
         : text.includes("★ Insight")),
   });
-  const sources = tree ? (
-    <ChatMarkdownTextContext value={text}>
-      {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
-    </ChatMarkdownTextContext>
-  ) : streamingBlocks === null ? (
-    [
-      <MarkdownSource
-        key={0}
-        text={text}
-        offset={0}
-        markdown={markdown}
-        cache={!props.isStreaming}
-      />,
-    ]
-  ) : (
-    [
-      ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
-      <MarkdownSource
-        key={streamingBlocks.finished.length}
-        text={streamingBlocks.tail}
-        offset={streamingBlocks.finishedLength}
-        markdown={markdown}
-        // Every block before the last is finished, so its parse can be reused.
-        cache={!props.isStreaming}
-      />,
-    ]
-  );
+  const sources =
+    streamingBlocks === null
+      ? [
+          <MarkdownSource
+            key={0}
+            text={text}
+            offset={0}
+            markdown={markdown}
+            cache={!props.isStreaming}
+          />,
+        ]
+      : [
+          ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
+          <MarkdownSource
+            key={streamingBlocks.finished.length}
+            text={streamingBlocks.tail}
+            offset={streamingBlocks.finishedLength}
+            markdown={markdown}
+            // Every block before the last is finished, so its parse can be reused.
+            cache={!props.isStreaming}
+          />,
+        ];
 
   return (
     <Root

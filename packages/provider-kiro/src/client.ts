@@ -20,14 +20,15 @@ export const kiroClient = defineProviderClient({
   featured: false,
   badgeLabel: "Early Access",
   settingsSchema: KiroSettings,
-  signInKey: {
-    name: "KIRO_API_KEY",
-    label: "API key",
-    description: "Needs Kiro Pro or higher.",
-    placeholder: "Paste API key",
-    action: "Use API key",
-    choice: "Sign in, or use an API key.",
-  },
+  environmentFields: [
+    {
+      name: "KIRO_API_KEY",
+      label: "Kiro API key",
+      description: "Optional. Signs in without `kiro-cli login` (Kiro Pro and above).",
+      placeholder: "Paste API key",
+      sensitive: true,
+    },
+  ],
   icon: {
     viewBox: "0 0 1200 1200",
     fill: { light: "#9046FF", dark: "#9046FF" },

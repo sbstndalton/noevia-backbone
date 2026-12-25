@@ -106,7 +106,7 @@ const USE_PROMPT_BY_KIND: Record<CodexArtifactTemplateKind, (skill: string) => s
   slack: (skill) => `Draft a Slack message using this ${skill} about…`,
 };
 
-function codexArtifactTemplateUsePrompt(template: CodexArtifactTemplate): string {
+export function codexArtifactTemplateUsePrompt(template: CodexArtifactTemplate): string {
   return USE_PROMPT_BY_KIND[template.artifactKind](`$${template.skillName}`);
 }
 
@@ -114,11 +114,10 @@ export function codexArtifactTemplatePresentationLabel(kind: CodexArtifactTempla
   return CODEX_ARTIFACT_TEMPLATE_LABEL_BY_KIND[kind];
 }
 
-/** The use prompt to add at the end of `draft`, or null when the draft already ends with it. */
-export function codexArtifactTemplatePromptToAppend(
+export function appendCodexArtifactTemplateUsePrompt(
   draft: string,
   template: CodexArtifactTemplate,
-): string | null {
+): string {
   const prompt = codexArtifactTemplateUsePrompt(template);
   const trimmedDraft = draft.trimEnd();
   const promptStart = trimmedDraft.length - prompt.length;
@@ -127,7 +126,12 @@ export function codexArtifactTemplatePromptToAppend(
     trimmedDraft.slice(promptStart) === prompt &&
     (promptStart === 0 || /\s/.test(trimmedDraft[promptStart - 1] ?? ""));
 
-  return alreadyEndsWithPrompt ? null : prompt;
+  if (alreadyEndsWithPrompt) {
+    return draft;
+  }
+
+  const needsLeadingSpace = draft.length > 0 && !/\s$/.test(draft);
+  return `${draft}${needsLeadingSpace ? " " : ""}${prompt}`;
 }
 
 export const CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES = [
